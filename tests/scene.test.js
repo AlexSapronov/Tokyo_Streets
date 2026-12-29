@@ -218,3 +218,10 @@ test('field renderer draws three separately recorded rivals in live runs and rep
  const scene=new Scene(canvas(),r);calls=[];scene.loop(100);for(const id of ['KEI','RIKA','DAICHI'])assert.ok(calls.some(c=>c[0]==='fillText'&&c[1].startsWith(id)),id);
  const record=raceRecord(r);scene.replay(record,1000);calls=[];scene.loop(performance.now()+500);for(const id of ['KEI','RIKA','DAICHI'])assert.ok(calls.some(c=>c[0]==='fillText'&&c[1].startsWith(id)));scene.destroy();
 });
+
+test('minimap projection is shared between frames and invalidated on resize',()=>{
+ const scene=new Scene(canvas(),race());
+ scene.draw();const points=scene.minimapPoints;assert.ok(points.length>100);
+ scene.setPaused(true);scene.draw();assert.equal(scene.minimapPoints,points);
+ scene.size();scene.draw();assert.notEqual(scene.minimapPoints,points);scene.destroy();
+});
