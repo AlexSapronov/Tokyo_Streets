@@ -153,7 +153,7 @@ function simulateRaw(config,state,sector,card,execution=null){
  if(has('brakes')&&card.id==='late')reasons.push('Brembo: эффективнее поздний вход и меньше нагрев');
  if(has('lsd')&&card.id==='power')reasons.push('CUSCO LSD: лучше реализация тяги');
  const breakdown={base:baseTime,tactic:-baseTime*clamp(gain,-.09,.08),grip:slip,repetition:0,strain:0,execution:time-unpenalized};
- return {time,next,risk,slip,breakdown,speed:(card.lineId&&card.lineId!=='neutral'?next.velocity:exit)*3.6,gain:baseTime-time,reasons};
+ return {time,next,risk,slip,breakdown,repeatCount:repeat.repeats,speed:(card.lineId&&card.lineId!=='neutral'?next.velocity:exit)*3.6,gain:baseTime-time,reasons};
 }
 export function simulate(config,state,sector,card,execution=null){
   const blocked=lineReason(card.lineId||'neutral',sector);if(blocked)throw new Error(blocked);
@@ -259,7 +259,7 @@ export function resolveSector(race, cardId, lineId='neutral') {
     playerTime: player.time, aiTime: ai?.result.time ?? null,
     gap: ai&&!player.next.dnf&&!ai.result.next.dnf ? player.next.time - ai.result.next.time : null,
     execution:player.execution,aiExecution:ai?.result.execution||null,aiReasons:ai?.result.reasons||[],
-    risk: player.risk, speed: player.speed, slip: player.slip, reasons: player.reasons,
+    repeatCount:player.repeatCount??0,risk: player.risk, speed: player.speed, slip: player.slip, reasons: player.reasons,
     tires: player.next.tires, heat: player.next.heat, focus: player.next.focus,telemetry:readTelemetry(race.config,player.next,race.mode),
     ...(player.clip?{drift:player.clip}:{})};
   return {...race, index: race.index + 1, player: player.next,

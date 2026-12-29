@@ -31,7 +31,7 @@ export function resolveLesson(race,card,line='neutral'){
 }
 export function lessonResult(race){
  const step=race.school.step,full=!race.player.dnf&&race.finished&&race.history.length===getEvent(race.eventId,race.routeVersion).sectors.length,used=id=>race.history.some(r=>r.cardId===id);
- const tasks=step===0?[['Попробовать атаку',used('attack')],['Восстановить фокус',used('breathe')]]:step===1?[['Выбрать линию поворота',race.history.some(r=>r.lineId&&r.lineId!=='neutral')],['Применить охлаждение тормозов',used('cool')]]:step===2?[['Повторить приём и увидеть расход фокуса',race.history.some(r=>r.reasons.some(s=>s.startsWith('Повтор приёма')))],['Восстановить фокус',used('breathe')]]:[['Время не хуже бронзы',race.player.time<=race.targets.bronze],['Фокус не ниже 30',race.player.focus>=30],['Тормоза не выше 145°C',race.player.heat<=145]];
+ const tasks=step===0?[['Попробовать атаку',used('attack')],['Восстановить фокус',used('breathe')]]:step===1?[['Выбрать линию поворота',race.history.some(r=>r.lineId&&r.lineId!=='neutral')],['Применить охлаждение тормозов',used('cool')]]:step===2?[['Повторить приём и увидеть расход фокуса',race.history.some(r=>r.repeatCount>0)],['Восстановить фокус',used('breathe')]]:[['Время не хуже бронзы',race.player.time<=race.targets.bronze],['Фокус не ниже 30',race.player.focus>=30],['Тормоза не выше 145°C',race.player.heat<=145]];
  const checks=[['Финишировать без схода',full],...tasks];return {passed:checks.every(([,ok])=>ok),checks};
 }
 export function settleLesson(career,race){
