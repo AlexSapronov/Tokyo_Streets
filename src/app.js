@@ -274,10 +274,11 @@ function renderRace() {
       $('#scene-description').textContent=action.name+(replayRecord.lines?' / '+lineName(replayRecord.lines[index]):'')+' · '+sectorDescription(sectorAt(index,r.weather,event.id,r.routeVersion))+(replayRecord.manager?' · '+orderName(replayRecord.manager.log[index].effective):'')+(!replayRecord.telemetry?' · телеметрия старого повтора недоступна':'');
       document.querySelectorAll('.sector-node').forEach((node,i)=>{node.classList.toggle('current',i===index);node.classList.toggle('done',i<index);});
     };
+    scene.onMotionError=error=>{stopReplay();toast(error.message);};
     scene.onComplete=()=>{stopReplay();toast('Повтор завершён. Время и награды карьеры не изменились.');};
     scene.replay(replayRecord);
   }else{
-    scene.onComplete=finishAnimation;
+    scene.onComplete=finishAnimation;scene.onMotionError=recoverSector;
     scene.onTick=(elapsed,frame)=>{if(frame.from)dashboardUpdate(interpolateTelemetry(r.config,r.mode,readTelemetry(r.config,frame.from,r.mode),readTelemetry(r.config,frame.to,r.mode),frame.fraction,frame.to.drag));};
     if(r.finished){renderReport();$('#show-report').onclick=()=>$('#report').scrollIntoView({behavior:'smooth'});}
     else renderCards();
@@ -350,16 +351,24 @@ function startRace() {
     selected='balanced';filter='Все';render();toast('Старт! Выбирай карту для каждого участка.');
   }catch(error){toast(error.message);}
 }
+let previousSector=null;
+function recoverSector(error){
+ if(previousSector)race=previousSector;
+ previousSector=null;
+ setBusy(false);paused=false;
+ sound.stop();
+ render();toast(error.message);
+}
 function execute() {
   if(sound.enabled)void sound.unlock();
   if(!race||busy||race.finished)return;
   try {
     const next=resolveLesson(race,selected,selectedLine);
-    setBusy(true);paused=false;$('#pause').disabled=false;
+    previousSector=race;setBusy(true);paused=false;$('#pause').disabled=false;
     scene.animateSector(next,race.ghost);
     race=next;$('#execute').textContent='Исполнение…';
     $('#scene-status').textContent='ИСПОЛНЕНИЕ · '+String(race.index).padStart(2,'0');
-  }catch(error){toast(error.message);}
+  }catch(error){if(previousSector)recoverSector(error);else toast(error.message);}
 }
 function finishAnimation() {
   if(!busy)return;
@@ -367,11 +376,14 @@ function finishAnimation() {
   if(['drag','drift'].includes(race.mode))filter='Все';
   if(race.finished){
     const before=EVENTS.filter(event=>unlocked(event,career)).map(event=>event.id);
-    const award=race.school?settleLesson(career,race):awardRace(career,race);career=award.career;race=award.race;save();
+    let award;
+    try{award=race.school?settleLesson(career,race):awardRace(career,race);}
+    catch(error){recoverSector(error);return;}
+    career=award.career;race=award.race;previousSector=null;save();
     const opened=EVENTS.filter(event=>unlocked(event,career)&&!before.includes(event.id));
     if(opened.length)toast('Открыто: '+opened.map(event=>event.title).join(', '));
   }
-  render();
+  previousSector=null;render();
 }
 function confirmRestart(){
  if(busy||!race||race.finished||!raceStart)return;

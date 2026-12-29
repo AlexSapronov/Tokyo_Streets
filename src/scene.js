@@ -364,10 +364,19 @@ export class Scene {
     if(this.motion&&!this.paused){
       const t=Math.min(1,(now-this.motion.started)/this.motion.duration);
       this.elapsed=this.motion.from+(this.motion.to-this.motion.from)*t;
-      this.onTick?.(this.elapsed,{fraction:t,from:this.fromState,to:this.race.player});
+      try{this.onTick?.(this.elapsed,{fraction:t,from:this.fromState,to:this.race.player});}
+      catch(error){
+        if(!this.onMotionError)throw error;
+        this.motion=null;this.onMotionError(error);return;
+      }
       if(t===1){this.motion=null;this.onComplete?.();}
     }
     if(this.disposed)return;
-    this.draw();this.frame=requestAnimationFrame(this.loop);
+    try{this.draw();}
+    catch(error){
+      if(!this.motion||!this.onMotionError)throw error;
+      this.motion=null;this.onMotionError(error);return;
+    }
+    this.frame=requestAnimationFrame(this.loop);
   }
 }
