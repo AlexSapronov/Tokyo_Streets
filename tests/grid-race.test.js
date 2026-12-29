@@ -83,3 +83,12 @@ test('field breakdown separates grid, pit and traffic costs without double-count
  for(const row of race.history){const total=Object.values(row.impact.breakdown).reduce((n,x)=>n+x,0)+(row.impact.playerDelay||0);assert.ok(Math.abs(total-row.playerTime)<1e-8);assert.equal(row.impact.decisionGain,null);}
  assert.equal(race.history[0].impact.breakdown.startGrid,.9);assert.equal(race.history[event.lapSectors].impact.breakdown.pit,25);
 });
+
+test('grid keys survive legacy difficulty tags and keep the fastest ghost',()=>{
+ const r=drive({...config(),rivalLevel:'equal'}),fast=raceRecord(r);
+ const old={...fast,key:fast.key.replace(';route=',';rival=hard;route='),rivalLevel:'hard'};
+ const slow={...fast,time:fast.time+1,sectorTimes:fast.sectorTimes.map((v,i)=>i?v:v+1)};
+ const c=importCareer(exportCareer({...newCareer(),bests:[slow,old]}));
+ assert.equal(c.bests.length,1);
+ for(const rivalLevel of ['easy','equal','hard'])assert.equal(bestFor(c,{...config(),rivalLevel},id,'rain')?.time,fast.time);
+});
