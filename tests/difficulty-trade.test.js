@@ -74,3 +74,16 @@ test('championship preview matches the booked engine, setup and DNS without char
  const c=rich();c.championships.completed=['masters'];const joined=enterCup(c,'allstars','preview'),before=structuredClone(joined),preview=previewCupOpponent(joined),booked=bookCupRace(prepareStage(joined),'preview-start');assert.deepEqual(joined,before);assert.deepEqual(preview.rival,booked.race.rival);assert.equal(preview.name,booked.race.rivalName);assert.equal(preview.dns,false);
  for(const n of joined.championships.active.npcs){n.condition=35;n.budget=0;}assert.equal(previewCupOpponent(joined).dns,true);
 });
+
+test('hard participation keeps the normal purse, with a smaller bonus only within 1%',()=>{
+ for(const event of ['haruna','yokohama']){
+  const r=createRace(cfg,'dry',event,'hard-close',42,'hard');
+  const result=(time,options={})=>raceOutcome({...r,finished:true,player:{...r.player,time},opponent:{...r.opponent,time:100},...options}).reward;
+  const base=result(110,{difficultyReward:1});
+  assert.ok(base>0);assert.equal(result(110),base);assert.equal(result(101.001),base);
+  assert.ok(Math.abs(result(101)-base*1.1)<=1);
+  assert.ok(Math.abs(result(99)-result(99,{difficultyReward:1})*1.35)<=1);
+  assert.equal(result(101,{season:{}}),base);
+  assert.equal(result(101,{player:{...r.player,dnf:true}}),0);
+ }
+});

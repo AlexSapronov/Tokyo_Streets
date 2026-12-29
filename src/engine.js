@@ -314,7 +314,12 @@ function baseOutcome(race) {
 
 export function raceOutcome(race){
  const outcome=race.grid?gridOutcome(race):baseOutcome(race);
- return {...outcome,reward:Math.round(outcome.reward*(race.grid?1:rewardFactor(race.config,race.mode))*(race.rewardScale??1)*(race.season?1:race.difficultyReward??1))};
+ let factor=race.season?1:race.difficultyReward??1;
+ if(factor>1&&!outcome.won){
+  const close=race.opponent.time>0&&race.player.time<=race.opponent.time*1.01;
+  factor=close?1.10:1;
+ }
+ return {...outcome,reward:Math.round(outcome.reward*(race.grid?1:rewardFactor(race.config,race.mode))*(race.rewardScale??1)*factor)};
 }
 
 export function modernRoadRace(race){
