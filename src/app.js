@@ -48,7 +48,7 @@ import {ALL_DRAG_CARDS as DRAG_CARDS} from './drag-data.js';
 import {selectCar,togglePart,serviceCar,serviceCost,tradeInQuote,tradeInCar,recoveryService,setCarSetup,repairComponent,recoveryNeeded} from './garage.js';
 import {disciplineOf,CARS, PARTS, TUNING_GROUPS, DISCIPLINES, EVENTS, CARDS, getEvent, sectorAt, eventLength} from './data.js';
 import {configuration, modernRoadRace,freeRivalOptions,performanceProfile,nominalConfiguration,availableCards, disabledReason, simulate, createRace, resolveSector, medalTargets, raceOutcome} from './engine.js';
-import {readSlot,storeCareer,newCareer,activeSlot,slotKey,slotList,renameSlot,activateSlot,writeSlot,restoreSlot,exportCareer,importCareer,SAVE_FILE_LIMIT} from './storage.js';
+import {readSlot,newCareer,activeSlot,slotKey,slotList,renameSlot,activateSlot,writeSlot,restoreSlot,exportCareer,importCareer,SAVE_FILE_LIMIT} from './storage.js';
 import {awardRace, bestFor, unlocked, unlockText, cumulativeTimes, raceRecord} from './progress.js';
 import {garageArtworkHTML,garageCarsByPrice} from './garage-art.js';
 import {Scene} from './scene.js';
@@ -60,16 +60,26 @@ try { storage = window.localStorage; }
 catch { storage = {getItem: () => null, setItem: () => {throw Error('Нет хранилища');}}; }
 const sound=new RaceAudio(storage);
 let sessionSlot=activeSlot(storage),initialSave=readSlot(storage,sessionSlot),expectedRaw=initialSave.raw;
-let career=initialSave.career,saveState=initialSave.status==='error'?'error':'ok',unreadableSlot=initialSave.status==='error';
+const recovered=new Map();
+function rememberRecovery(id,state){
+ if(state.issues?.length)recovered.set(id,state);
+}
+rememberRecovery(sessionSlot,initialSave);
+let career=prepareSession(initialSave.career),saveState=initialSave.status==='error'?'error':'ok',unreadableSlot=initialSave.status==='error';
 const debugEnabled=new URLSearchParams(window.location?.search||'').get('debug')==='1';
 let raceStart=null,schoolIntent=null;
 // A single playable driver for now; preserve legacy pilots and team contracts in the save for future updates.
-career.pilot='ren';career.control='personal';
-if (!unlocked(getEvent(career.eventId),career)) career.eventId = 'haruna';
+function prepareSession(source){
+ const next={...source,pilot:'ren',control:'personal'};
+ if(source.pilot!=='ren'||source.control!=='personal')next.legacyDriver={pilot:source.pilot,control:source.control};
+ if(next.raceIntent)return prepareStage(next);
+ if(!unlocked(getEvent(next.eventId),next))next.eventId='haruna';
+ return next;
+}
 let trialBuild=null;
 let challengeIntent=null,selectedLine='neutral';
 let motorSelection={},garagePreview=null,garageDrive='all',seasonIntent=!!career.raceIntent,seriesDraft=defaultSeries(),seriesEditingId=null;
-if(seasonIntent)career=prepareStage(career);
+
 let view = 'race', race = null, selected = 'balanced', filter = 'Все',onlyAvailable=true;
 let dashboardUpdate=null;
 let closeCamera=false,lastCamera=null,lastCameraEvent=null,focusRace=true;
@@ -99,15 +109,30 @@ function previewRace() {
 }
 function ghostFor(r) { return race === r && !r.finished ? race.ghost : bestFor(career,r.config,r.eventId,r.weather); }
 function updateWallet() { $('#wallet').textContent = money(career.money); }
-function save() {
-  try{
-    if(activeSlot(storage)!==sessionSlot||storage.getItem(slotKey(sessionSlot))!==expectedRaw){saveState='conflict';throw Error('Сохранение изменилось в другой вкладке. Скачай текущую карьеру и перезагрузи страницу.');}
-    if(!storeCareer(storage,career)){saveState='error';throw Error('Не удалось сохранить прогресс. Открой «Сохранения» и скачай текущую карьеру.');}
-    expectedRaw=storage.getItem(slotKey(sessionSlot));saveState='ok';updateSaveStatus();updateWallet();return true;
-  }catch(error){if(saveState!=='conflict')saveState='error';updateSaveStatus();toast(error.message);updateWallet();return false;}
+// Serialize automatic and explicit writes across tabs where Web Locks are available.
+let pendingWrites=0;
+function withSaveLock(action,onError){
+ const locks=globalThis.navigator?.locks;
+ if(!locks){try{return action();}catch(error){return onError(error);}}
+ pendingWrites++;
+ return locks.request('tokyo-streets-careers',action).catch(onError).finally(()=>pendingWrites--);
+}
+function saveNow(){
+ try{
+  expectedRaw=writeSlot(storage,sessionSlot,career,{expectedRaw,returnRaw:true});
+  saveState='ok';updateSaveStatus();updateWallet();return true;
+ }catch(error){
+  saveState=error.code==='conflict'?'conflict':'error';
+  updateSaveStatus();toast(saveState==='conflict'?error.message:'Не удалось сохранить прогресс. Скачай текущую карьеру.');updateWallet();return false;
+ }
+}
+function save(){
+ const id=sessionSlot;
+ updateWallet();
+ return withSaveLock(()=>id===sessionSlot&&saveNow(),error=>{saveState='error';updateSaveStatus();toast(error.message);});
 }
 function updateSaveStatus(){
- const button=$('#saves');if(button){button.textContent=saveState==='ok'?'Сохранения · '+sessionSlot:'⚠ Не сохранено';button.classList.toggle('negative',saveState!=='ok');}
+ const button=$('#saves');if(button){button.textContent=saveState==='ok'?(recovered.has(sessionSlot)?'⚠ ':'')+'Сохранения · '+sessionSlot:'⚠ Не сохранено';button.classList.toggle('negative',saveState!=='ok');}
  let warning=$('#save-warning');if(saveState==='ok'){warning?.remove();return;}
  if(!warning){warning=document.createElement('div');warning.id='save-warning';warning.className='notice negative';warning.setAttribute('role','alert');app.prepend(warning);}
  warning.textContent=saveState==='conflict'?'Карьера изменена в другой вкладке. Автосохранение остановлено: скачай файл текущей карьеры через «Сохранения», затем перезагрузи страницу.':(unreadableSlot?'Слот не удалось загрузить: открыта временная новая карьера, исходные данные не перезаписаны. ':'Автосохранение недоступно. Прогресс не записан. ')+ ' Открой «Сохранения»: скачай текущую карьеру, восстанови резервную копию или выбери другой слот.';
@@ -115,6 +140,22 @@ function updateSaveStatus(){
 function toast(message) {
   $('#toast').textContent=message;localize($('#toast'));$('#toast').classList.add('show');
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),3500);
+}
+function positionStart(){
+ const group=$('#start-actions');
+ if(!group)return;
+ const heading=app.querySelector('.page-heading');
+ if(window.matchMedia?.('(max-width: 800px)').matches){
+  if(!group.anchor){
+   group.anchor=document.createComment('desktop heading');
+   heading.before(group.anchor);
+   app.querySelector('.context-bar').before(heading,group);
+  }
+ }else if(group.anchor){
+  group.anchor.replaceWith(heading);
+  group.anchor=null;
+  app.querySelector('.race-session').append(group);
+ }
 }
 function render() {
   if(scene){lastCamera=scene.viewState;lastCameraEvent=scene.event.id;}
@@ -126,6 +167,7 @@ function render() {
   delete app.dataset.lesson;
   if(view==='player')renderPlayer();else if(view==='garage')renderGarage();else if(view==='tuning')renderTuning();else if(view==='seasons')renderSeasons();else if(view==='world')renderWorld();else renderRace();
   mountWorkbench(app,view,career,race);
+  positionStart();
   if(!replayRecord&&schoolIntent===null&&!race?.school)app.querySelector('.context-bar').insertAdjacentHTML('afterend',journeyFocusHTML(career,busy||!!race&&!race.finished));
   const cupState=career.championships.active;
   if(cupState&&!seasonIntent&&!replayRecord&&!(race&&!race.finished)&&!race?.season&&schoolIntent===null){
@@ -161,7 +203,7 @@ function medalHTML(eventId,weather,r=previewRace()) {
 function duelOptions(r){
  if(r.grid)return '';
  if(r.school||!['duel','drag'].includes(r.mode)||race||replayRecord||seasonIntent||challengeIntent||r.season||r.challenge)return '';
- return `<fieldset class="rival-options"><legend>Выбор соперника</legend>${freeRivalOptions(r.config,r.eventId,r.weather).map(o=>`<button class="secondary ${career.rivalLevel===o.id?'selected':''}" data-rival-level="${o.id}" aria-pressed="${career.rivalLevel===o.id}" ${race?'disabled':''}><strong>${o.name} · ${o.rival.car.name}</strong><span>${o.profile.power} л.с. / ${Math.round(o.profile.mass)} кг · рейтинг ${Math.round(o.profile.rating)} / твой ${Math.round(o.playerRating)}${o.prepared?' · подготовленный автомобиль':''} · приз ×${o.reward}</span></button>`).join('')}<p class="micro">${r.mode==='duel'?'Учебный соперник едет по базовой линии и использует простой план. «На равных» и «Сильнее» планируют на три сектора и подбирают траектории.':'Сила машины соперника зависит от мощности, массы и сцепления. Приёмы дрэга используют прежнее планирование.'} Рекорды разделены по уровню соперника.</p></fieldset>`;
+ return `<fieldset class="rival-options"><legend>Выбор соперника</legend>${freeRivalOptions(r.config,r.eventId,r.weather).map(o=>`<button class="secondary ${career.rivalLevel===o.id?'selected':''}" data-rival-level="${o.id}" aria-pressed="${career.rivalLevel===o.id}" ${race?'disabled':''}><strong>${o.name} · ${o.rival.car.name}</strong><span>${o.profile.power} л.с. / ${Math.round(o.profile.mass)} кг · рейтинг ${Math.round(o.profile.rating)} / твой ${Math.round(o.playerRating)}${o.prepared?' · подготовленный автомобиль':''} · приз ×${o.reward}</span></button>`).join('')}<p class="micro">${r.mode==='duel'?'Учебный соперник едет по базовой линии и использует простой план. «На равных» и «Сильнее» планируют на три сектора и подбирают траектории.':'Сила машины соперника зависит от мощности, массы и сцепления. Приёмы дрэга используют прежнее планирование.'} Рекорды разделены по уровню соперника.</p>${r.rivalLevel==='hard'?'<p class="micro">Сильнее · +35% за победу, +10% к участию при отставании до 1%, иначе обычная выплата.</p>':''}</fieldset>`;
 }
 function renderRace() {
   const r=previewRace(),event=getEvent(r.eventId,r.routeVersion),count=event.sectors.length;
@@ -190,7 +232,7 @@ function renderRace() {
       <div class="gap ${isDrag&&r.player.drag.falseStart?'negative':duel&&gap<=0?'positive':duel?'negative':''}" id="live-clock">${isReplay?time(r.player.time):isDrift?score(r.player.drift.score):!duel?time(r.player.time):isDrag&&r.player.drag.falseStart?'RED LIGHT':r.opponent.dnf?'СОПЕРНИК СОШЁЛ':signed(gap)}
       <small>${isReplay?'ПОВТОР БЕЗ НАГРАД':isDrift?'БАЛЛЫ ЗА СЕССИЮ / МАКС. 800':!duel?'ТВОЁ ВРЕМЯ':r.opponent.dnf?'ПОБЕДА · СОПЕРНИК СОШЁЛ':gap===0?'НА ОДНОЙ ЛИНИИ':gap<0?'ТЫ ВПЕРЕДИ / СЕК':'ТЫ ПОЗАДИ / СЕК'}</small></div>
       ${r.challenge?.target!==null&&r.challenge?.target!==undefined?'<p class="notice">Цель соперника: <strong>'+r.challenge.target+' баллов</strong></p>':''}${isDrift?driftMedals(event)+(isReplay?'<p class="micro">ИТОГ ЗАПИСАННОГО ЗАЕЗДА</p>':'')+driftMetrics(isReplay&&replayRecord.drift?replayRecord.drift:r.player.drift):!duel?medalHTML(event.id,r.weather):isDrag?dragMetrics(isReplay&&replayRecord.drag?replayRecord.drag:r.player.drag):''}
-      ${isReplay?'<button id="stop-replay" class="secondary wide">Завершить просмотр</button>':!race?'<button id="start" class="primary wide" '+(startReason?'disabled':'')+'>'+(isSchool?'Начать учебный заезд ↗':seasonIntent?'На старт этапа ↗':'1. Начать заезд ↗')+'</button>'+(startReason?'<p class="negative">'+escapeHTML(startReason)+'</p>'+(unlocked(event,career)?'<button id="race-maintenance" class="secondary wide">Открыть сервис узлов</button>':'<button id="race-career" class="secondary wide">Выбрать доступный маршрут</button>'):''):r.finished?'<button id="show-report" class="primary wide">Посмотреть результат ↓</button>':'<button id="restart" class="secondary wide">Начать заново</button><button id="abandon" class="secondary wide">Покинуть заезд</button>'}</div>
+      ${isReplay?'<button id="stop-replay" class="secondary wide">Завершить просмотр</button>':!race?'<div id="start-actions"><button id="start" class="primary wide" '+(startReason?'disabled':'')+'>'+(isSchool?'Начать учебный заезд ↗':seasonIntent?'На старт этапа ↗':'1. Начать заезд ↗')+'</button>'+(startReason?'<p class="negative">'+escapeHTML(startReason)+'</p>'+(unlocked(event,career)?'<button id="race-maintenance" class="secondary wide">Открыть сервис узлов</button>':'<button id="race-career" class="secondary wide">Выбрать доступный маршрут</button>'):'')+'</div>':r.finished?'<button id="show-report" class="primary wide">Посмотреть результат ↓</button>':'<button id="restart" class="secondary wide">Начать заново</button><button id="abandon" class="secondary wide">Покинуть заезд</button>'}</div>
       ${!isReplay?`<div class="panel ghost-panel"><div class="eyebrow">ЛИЧНЫЙ РЕКОРД / ЭТА СБОРКА</div><div class="record-time">${ghost?ghost.drift?score(ghost.drift.score)+' Б':time(ghost.time):'Рекорда пока нет.'}</div>
       <p>${ghost?'Та же трасса, погода, машина, детали и уровень соперника. Состояние в рекорде: '+ghost.condition.toFixed(0)+'%.':'Заверши заезд — появятся рекорд, призрак и повтор.'}</p>
       ${ghost?`<label class="ghost-toggle"><input id="ghost-toggle" type="checkbox" ${career.ghostEnabled?'checked':''}> Показывать призрак</label>${!race||race.finished?'<button id="replay-best" class="secondary wide">▶ Повтор рекорда</button>':''}`:''}</div>`:''}
@@ -249,10 +291,11 @@ function renderRace() {
       $('#scene-description').textContent=action.name+(replayRecord.lines?' / '+lineName(replayRecord.lines[index]):'')+' · '+sectorDescription(sectorAt(index,r.weather,event.id,r.routeVersion))+(replayRecord.manager?' · '+orderName(replayRecord.manager.log[index].effective):'')+(!replayRecord.telemetry?' · телеметрия старого повтора недоступна':'');
       document.querySelectorAll('.sector-node').forEach((node,i)=>{node.classList.toggle('current',i===index);node.classList.toggle('done',i<index);});
     };
+    scene.onMotionError=error=>{stopReplay();toast(error.message);};
     scene.onComplete=()=>{stopReplay();toast('Повтор завершён. Время и награды карьеры не изменились.');};
     scene.replay(replayRecord);
   }else{
-    scene.onComplete=finishAnimation;
+    scene.onComplete=finishAnimation;scene.onMotionError=recoverSector;
     scene.onTick=(elapsed,frame)=>{if(frame.from)dashboardUpdate(interpolateTelemetry(r.config,r.mode,readTelemetry(r.config,frame.from,r.mode),readTelemetry(r.config,frame.to,r.mode),frame.fraction,frame.to.drag));};
     if(r.finished){renderReport();$('#show-report').onclick=()=>$('#report').scrollIntoView({behavior:'smooth'});}
     else renderCards();
@@ -325,16 +368,24 @@ function startRace() {
     selected='balanced';filter='Все';render();toast('Старт! Выбирай карту для каждого участка.');
   }catch(error){toast(error.message);}
 }
+let previousSector=null;
+function recoverSector(error){
+ if(previousSector)race=previousSector;
+ previousSector=null;
+ setBusy(false);paused=false;
+ sound.stop();
+ render();toast(error.message);
+}
 function execute() {
   if(sound.enabled)void sound.unlock();
   if(!race||busy||race.finished)return;
   try {
     const next=resolveLesson(race,selected,selectedLine);
-    setBusy(true);paused=false;$('#pause').disabled=false;
+    previousSector=race;setBusy(true);paused=false;$('#pause').disabled=false;
     scene.animateSector(next,race.ghost);
     race=next;$('#execute').textContent='Исполнение…';
     $('#scene-status').textContent='ИСПОЛНЕНИЕ · '+String(race.index).padStart(2,'0');
-  }catch(error){toast(error.message);}
+  }catch(error){if(previousSector)recoverSector(error);else toast(error.message);}
 }
 function finishAnimation() {
   if(!busy)return;
@@ -342,11 +393,14 @@ function finishAnimation() {
   if(['drag','drift'].includes(race.mode))filter='Все';
   if(race.finished){
     const before=EVENTS.filter(event=>unlocked(event,career)).map(event=>event.id);
-    const award=race.school?settleLesson(career,race):awardRace(career,race);career=award.career;race=award.race;save();
+    let award;
+    try{award=race.school?settleLesson(career,race):awardRace(career,race);}
+    catch(error){recoverSector(error);return;}
+    career=award.career;race=award.race;previousSector=null;save();
     const opened=EVENTS.filter(event=>unlocked(event,career)&&!before.includes(event.id));
     if(opened.length)toast('Открыто: '+opened.map(event=>event.title).join(', '));
   }
-  render();
+  previousSector=null;render();
 }
 function confirmRestart(){
  if(busy||!race||race.finished||!raceStart)return;
@@ -531,6 +585,7 @@ function renderWorld() {
   document.querySelectorAll('[data-event]').forEach(button=>button.onclick=()=>{
     const event=getEvent(button.dataset.event);if(!unlocked(event,career)||race&&!race.finished)return;
     career.eventId=event.id;race=null;seasonIntent=false;career.raceIntent=null;challengeIntent=null;view='race';save();render();
+    if(window.matchMedia?.('(max-width: 800px)').matches)$('#start-actions')?.scrollIntoView({block:'nearest'});
   });
   document.querySelectorAll('[data-replay]').forEach(button=>button.onclick=()=>playReplay(career.bests[Number(button.dataset.replay)]));
   $('#reset').textContent='Управление карьерами';$('#reset').onclick=openSaves;
@@ -591,8 +646,8 @@ document.querySelectorAll('[data-view]').forEach(button=>button.onclick=()=>{
 $('#help').onclick=help;
 $('#saves').onclick=openSaves;
 $('.logo').onclick=event=>{event.preventDefault();if(!busy){view='race';render();}};
-window.addEventListener('resize',()=>fitWorkspace(app));
-window.addEventListener('beforeunload',event=>{if(busy||race&&!race.finished||saveState!=='ok'){event.preventDefault();event.returnValue='';}});
+window.addEventListener('resize',()=>{positionStart();fitWorkspace(app);});
+window.addEventListener('beforeunload',event=>{if(pendingWrites||busy||race&&!race.finished||saveState!=='ok'){event.preventDefault();event.returnValue='';}});
 document.addEventListener('keydown',event=>{
   if(event.code==='Space'&&busy&&!$('#modal').open&&!['INPUT','SELECT','BUTTON'].includes(document.activeElement.tagName)){
     event.preventDefault();$('#pause')?.click();
@@ -650,12 +705,18 @@ function openSaves(){
  const locked=busy||!!race&&!race.finished||!!replayRecord;
  openModal(savesHTML(slotList(storage),sessionSlot,locked),()=>{
   const fail=error=>{const node=$('#save-error');if(node)node.textContent=error.message;else toast(error.message);};
-  const guarded=action=>{try{if(busy||race&&!race.finished||replayRecord)throw Error('Сначала заверши текущую сессию');action();}catch(error){fail(error);}};
-  const select=id=>{career=activateSlot(storage,id);sessionSlot=id;expectedRaw=storage.getItem(slotKey(id));schoolIntent=null;saveState='ok';unreadableSlot=false;stopDebugRun();seasonIntent=!!career.raceIntent;if(seasonIntent)career=prepareStage(career);raceStart=null;trialBuild=null;motorSelection={};view='race';$('#modal').close();render();if(!career.helpSeen)welcome();};
-  const confirm=(id,title,description,action)=>openModal(`<h2>${title}</h2><p>${description} Слот ${id}. Другие слоты сохранятся.</p><div class="inline-actions"><button id="slot-confirm" class="primary">Подтвердить</button><button class="secondary" data-close>Отмена</button></div>`,()=>{$('#slot-confirm').onclick=()=>guarded(()=>{action();if(id===sessionSlot)select(id);else openSaves();});});
+  const guarded=action=>withSaveLock(()=>{if(busy||race&&!race.finished||replayRecord)throw Error('Сначала заверши текущую сессию');action();},fail);
+  const select=id=>{const state=activateSlot(storage,id,{snapshot:true});career=prepareSession(state.career);rememberRecovery(id,state);sessionSlot=id;expectedRaw=state.raw;schoolIntent=null;saveState='ok';unreadableSlot=false;stopDebugRun();seasonIntent=!!career.raceIntent;raceStart=null;trialBuild=null;motorSelection={};view='race';$('#modal').close();render();if(!career.helpSeen)welcome();};
+  const confirm=(id,title,description,action)=>{
+   const previous=storage.getItem(slotKey(id));
+   openModal(`<h2>${title}</h2><p>${description} Слот ${id}. Другие слоты сохранятся.</p><div class="inline-actions"><button id="slot-confirm" class="primary">Подтвердить</button><button class="secondary" data-close>Отмена</button></div>`,()=>{$('#slot-confirm').onclick=()=>guarded(()=>{
+    if(storage.getItem(slotKey(id))!==previous)throw Error('Слот изменён. Открой сохранения заново.');
+    action();if(id===sessionSlot)select(id);else openSaves();
+   });});
+  };
   document.querySelectorAll('[data-slot-rename]').forEach(button=>button.onclick=()=>guarded(()=>{renameSlot(storage,Number(button.dataset.slotRename),$('[data-slot-name="'+button.dataset.slotRename+'"]').value);openSaves();}));
   document.querySelectorAll('[data-slot-load]').forEach(button=>button.onclick=()=>guarded(()=>{
-   const id=Number(button.dataset.slotLoad);openModal('<h2>Переключить карьеру?</h2><p>Откроется выбранный слот. Текущий прогресс остаётся в своём слоте. Если автосохранение недоступно, сначала скачай текущую карьеру.</p><button id="slot-confirm" class="primary">Загрузить слот '+id+'</button><button class="secondary" data-close>Отмена</button>',()=>{$('#slot-confirm').onclick=()=>guarded(()=>{if(saveState==='ok'&&!save())return;select(id);});});
+   const id=Number(button.dataset.slotLoad);openModal('<h2>Переключить карьеру?</h2><p>Откроется выбранный слот. Текущий прогресс остаётся в своём слоте. Если автосохранение недоступно, сначала скачай текущую карьеру.</p><button id="slot-confirm" class="primary">Загрузить слот '+id+'</button><button class="secondary" data-close>Отмена</button>',()=>{$('#slot-confirm').onclick=()=>guarded(()=>{if(saveState==='ok'&&!saveNow())return;select(id);});});
   }));
   document.querySelectorAll('[data-slot-new]').forEach(button=>button.onclick=()=>guarded(()=>{const id=Number(button.dataset.slotNew);confirm(id,'Новая карьера?','Прогресс выбранного слота будет заменён новой карьерой. Предыдущее исправное сохранение останется в резервной копии.',()=>writeSlot(storage,id,newCareer(),{replace:true}));}));
   document.querySelectorAll('[data-slot-copy]').forEach(button=>button.onclick=()=>guarded(()=>{const id=Number(button.dataset.slotCopy);confirm(id,'Скопировать текущую карьеру?','Выбранный слот будет заменён копией текущего прогресса.',()=>writeSlot(storage,id,career,{replace:true}));}));
@@ -664,11 +725,17 @@ function openSaves(){
    try{
     if(busy||race&&!race.finished||replayRecord)throw Error('Сначала заверши текущую сессию');
     const file=input.files?.[0];if(!file)return;if(file.size>SAVE_FILE_LIMIT)throw Error('Файл должен быть JSON до 5 МБ');
-    const imported=importCareer(await file.text());guarded(()=>{const id=Number(input.dataset.slotImport);confirm(id,'Импортировать карьеру?',`${escapeHTML(CARS.find(c=>c.id===imported.car).name)} · ${imported.races} заездов. Существующий прогресс выбранного слота будет заменён.`,()=>writeSlot(storage,id,imported,{replace:true}));});
+    const issues=[],imported=importCareer(await file.text(),issues);guarded(()=>{const id=Number(input.dataset.slotImport);confirm(id,'Импортировать карьеру?',`${escapeHTML(CARS.find(c=>c.id===imported.car).name)} · ${imported.races} заездов. ${issues.length?'Пропущено повреждённых повторов: '+issues.length+'. Сохрани исходный файл.':''} Существующий прогресс выбранного слота будет заменён.`,()=>writeSlot(storage,id,imported,{replace:true}));});
    }catch(error){fail(error);}finally{input.value='';}
   });
-  $('#save-download').onclick=()=>{
-   try{const blob=new Blob([exportCareer(career)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='tokyo-streets-slot-'+sessionSlot+'-'+new Date().toISOString().slice(0,10)+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){fail(error);}
+  const original=recovered.get(sessionSlot);
+ if(original){
+  $('#save-download').insertAdjacentHTML('beforebegin','<p role="alert">Пропущено повреждённых повторов: '+original.issues.length+'.</p><button id="save-original" class="secondary">Скачать исходный слот</button>');
+  $('#save-original').onclick=()=>download(original.raw,'original');
+ }
+ $('#save-download').onclick=()=>download(exportCareer(career),'slot');
+ function download(text,label){
+   try{const blob=new Blob([text],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='tokyo-streets-'+label+'-'+sessionSlot+'-'+new Date().toISOString().slice(0,10)+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){fail(error);}
   };
  });
 }

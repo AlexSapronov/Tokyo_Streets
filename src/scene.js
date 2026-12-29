@@ -112,6 +112,7 @@ export class Scene {
     this.background.width = this.w*this.backgroundDpr;
     this.background.height = this.h*this.backgroundDpr;
     this.layout=sceneLayout(this.route,this.w,this.h);
+    this.minimapPoints=null;
     this.bounds=this.layout.bounds;this.scale=this.layout.scale;
     this.cameraState=null;
     this.renderBackground();
@@ -322,15 +323,16 @@ export class Scene {
       const progress=Math.min(this.race.player.dnf?this.checkpoints[playerTimes.length]:1,progressAtTime(playerTimes,this.elapsed,this.event.id,this.race.routeVersion,this.race.grid?.pits||[]));
       this.drawCar(progress,this.race.player.dnf?-38:-9,this.race.config.car.id,this.race.player.dnf?'YOU DNF':['duel','timeattack'].includes(this.event.mode)&&playerTimes.length?'YOU · '+playerTimes.at(-1).toFixed(2)+' с':'YOU',false,this.race.player.dnf?.7:visualYaw(frame,progress),this.race.player.dnf?0:racingLane(-9,frame,direction(progress),this.event.mode)+9,frame);
     }
-    if(this.race.grid){
-      const record=this.replayRecord?.grid||gridReplay(this.race);
+    const gridFrame=this.race.grid?(this.replayRecord?.grid||gridReplay(this.race)):null;
+    if(gridFrame){
+      const record=gridFrame;
       for(const [i,e] of record.rivals.entries()){
         const progress=progressAtTime(e.sectorTimes,this.elapsed,this.event.id,3,e.pits||[]),pose=presentationFrame(e,this.elapsed,this.event.id);
         this.drawCar(progress,[-18,0,18][i],e.carId,e.id.toUpperCase()+(e.dnf?' DNF':''),false,pose.yaw*direction(progress),racingLane([-18,0,18][i],pose,direction(progress),this.event.mode)-[-18,0,18][i],pose);
       }
     }
     c.setTransform(this.dpr,0,0,this.dpr,0,0);
-    this.drawMinimap(cameraProgress);
+    this.drawMinimap(cameraProgress,gridFrame);
     if(this.race.weather!=='dry'){
       c.strokeStyle='#c0d9dc24';c.lineWidth=.8;
       for(let i=0;i<(this.race.weather==='rain'?100:35);i++){
@@ -338,17 +340,17 @@ export class Scene {
       }
     }
   }
-  drawMinimap(progress){
+  drawMinimap(progress,gridFrame){
     const c=this.ctx,w=Math.min(190,this.w*.22),h=105,x=this.w-w-12,y=12,b=this.bounds;
     const scale=Math.min((w-24)/(b[1]-b[0]||1),(h-28)/(b[3]-b[2]||1));
-    const points=this.route.map(([a,d])=>{const [px,py]=this.layout.transform(a,d);return [x+w/2+(px-(b[0]+b[1])/2)*scale,y+h/2+7+(py-(b[2]+b[3])/2)*scale];});
+    const points=this.minimapPoints??=this.route.map(([a,d])=>{const [px,py]=this.layout.transform(a,d);return [x+w/2+(px-(b[0]+b[1])/2)*scale,y+h/2+7+(py-(b[2]+b[3])/2)*scale];});
     c.save();c.fillStyle='#101b1cee';c.beginPath();c.rect(x,y,w,h);c.fill();c.font='10px monospace';c.fillStyle='#b7c9bc';c.fillText('MAP',x+10,y+15);
     this.path(c,points,'#6e8b81',2);
     const index=Math.min(this.event.sectors.length-1,this.replayRecord?presentationFrame(this.replayRecord,this.elapsed,this.event.id).index:Math.max(0,this.race.index-(this.motion?1:0))),start=Math.floor(this.checkpoints[index]*800),end=Math.ceil(this.checkpoints[index+1]*800);
     this.path(c,points.slice(start,end+1),'#ffab78',3);
     const dot=(fraction,color)=>{const p=points[Math.max(0,Math.min(800,Math.floor(fraction*800)))];c.fillStyle=color;c.beginPath();c.arc(p[0],p[1],3,0,7);c.fill();};
     dot(1,'#9dc6ac');dot(progress,'#ffab78');
-    if(this.race.grid){for(const [i,e]of (this.replayRecord?.grid||gridReplay(this.race)).rivals.entries())dot(progressAtTime(e.sectorTimes,this.elapsed,this.event.id,3,e.pits||[]),['#b9a1df','#8cc9f0','#f4d58d'][i]);}
+    if(gridFrame){for(const [i,e]of gridFrame.rivals.entries())dot(progressAtTime(e.sectorTimes,this.elapsed,this.event.id,3,e.pits||[]),['#b9a1df','#8cc9f0','#f4d58d'][i]);}
     else if(!this.replayRecord&&['duel','drag'].includes(this.race.mode))dot(progressAtTime(this.race.history.map(r=>r.aiTime).filter(t=>t!==null),this.elapsed,this.event.id,this.race.routeVersion),'#b9a1df');
     if(this.cameraState){
       const camera=this.cameraState,convert=(px,py)=>[x+w/2+(px-this.layout.center[0])/this.scale*scale,y+h/2+7+(py-this.layout.center[1])/this.scale*scale];
@@ -364,10 +366,19 @@ export class Scene {
     if(this.motion&&!this.paused){
       const t=Math.min(1,(now-this.motion.started)/this.motion.duration);
       this.elapsed=this.motion.from+(this.motion.to-this.motion.from)*t;
-      this.onTick?.(this.elapsed,{fraction:t,from:this.fromState,to:this.race.player});
+      try{this.onTick?.(this.elapsed,{fraction:t,from:this.fromState,to:this.race.player});}
+      catch(error){
+        if(!this.onMotionError)throw error;
+        this.motion=null;this.onMotionError(error);return;
+      }
       if(t===1){this.motion=null;this.onComplete?.();}
     }
     if(this.disposed)return;
-    this.draw();this.frame=requestAnimationFrame(this.loop);
+    try{this.draw();}
+    catch(error){
+      if(!this.motion||!this.onMotionError)throw error;
+      this.motion=null;this.onMotionError(error);return;
+    }
+    this.frame=requestAnimationFrame(this.loop);
   }
 }

@@ -27,3 +27,15 @@ test('portable files roundtrip independent snapshots and reject invalid or overs
 test('slot names are bounded and cannot affect another career',()=>{
  const s=memory();renameSlot(s,1,'  My\nCareer  ');assert.equal(slotList(s)[0].name,'MyCareer');renameSlot(s,2,'x'.repeat(70));assert.equal(slotList(s)[1].name.length,40);assert.throws(()=>renameSlot(s,3,'\n '));assert.equal(readSlot(s,1).status,'empty');
 });
+
+test('session writes never follow another tab and reject stale snapshots',()=>{
+ const s=memory(),c=newCareer();writeSlot(s,2,{...c,money:777});
+ const other=s.getItem(slotKey(2));
+ activateSlot(s,2);
+ assert.throws(()=>writeSlot(s,1,c,{expectedRaw:null}),/вкладке/);
+ assert.equal(s.getItem(slotKey(2)),other);assert.equal(s.getItem(slotKey(1)),null);
+ activateSlot(s,1);writeSlot(s,1,c,{expectedRaw:null});
+ const raw=s.getItem(slotKey(1));
+ assert.throws(()=>writeSlot(s,1,{...c,money:11},{expectedRaw:null}),/вкладке/);
+ assert.equal(s.getItem(slotKey(1)),raw);assert.equal(s.getItem(slotKey(1)+'-backup'),null);
+});

@@ -113,7 +113,7 @@ function validDriftRecord(drift,event){
   }
   return Math.abs(drift.clips.reduce((sum,clip)=>sum+clip.points,0)-drift.score)<.001;
 }
-export function validateSave(raw) {
+export function validateSave(raw,issues=[]) {
   if (!raw || ![1, 2].includes(raw.version)) throw new Error('Неподдерживаемое сохранение');
   const out = newCareer();out.exclusiveRewards=list(raw.exclusiveRewards).filter(id=>id==='tsukuba-grid');out.school=normalizeSchool(raw.school);
   out.money = finite(raw.money) ? Math.max(0, Math.min(1e9, raw.money)) : START_MONEY;
@@ -121,6 +121,7 @@ export function validateSave(raw) {
   out.car=out.ownedCars.includes(raw.car)?raw.car:out.ownedCars[0];
   out.rivalLevel=['easy','equal','hard'].includes(raw.rivalLevel)?raw.rivalLevel:'equal';
   out.pilot = validPilot(raw.pilot) ? raw.pilot : 'ren';
+  if(validPilot(raw.legacyDriver?.pilot))out.legacyDriver={pilot:raw.legacyDriver.pilot,control:raw.legacyDriver.control==='manager'?'manager':'personal'};
   out.streetPeak=Number.isFinite(raw.streetPeak)?Math.max(0,Math.floor(raw.streetPeak)):(Number.isFinite(raw.street)?Math.max(0,Math.floor(raw.street)):0);
   const job=raw.lastWorkshop;
   if(job&&validCar(job.carId)&&WORKSHOP_PRESETS.some(p=>p.id===job.profile)&&finite(job.quality)&&job.quality>=.85&&job.quality<=1){
@@ -172,7 +173,15 @@ export function validateSave(raw) {
       medal: ['gold', 'silver', 'bronze'].includes(record.medal) ? record.medal : null,...(record.dnf===true?{dnf:true}:{}),
       ...(getEvent(record.eventId,record.routeVersion).mode==='drag'?{falseStart:record.falseStart===true}:getEvent(record.eventId,record.routeVersion).mode==='drift'?{score:finite(record.score)?Math.max(0,Math.min(800,record.score)):0}:{})}));
   // v1 records have no trace. Keep their history, but do not invent ghosts.
-  const valid = list(raw.bests).slice(0, 120).map(validateRecord).filter(Boolean);
+  const valid = list(raw.bests).slice(0, 120).map((record,index)=>{
+    // Optional ghosts must not invalidate the player's inventory and progress.
+    try {
+      const result=validateRecord(record);
+      if(result)return result;
+    } catch(error) { console.warn('Invalid replay',index,error); }
+    issues.push(index);
+    return null;
+  }).filter(Boolean);
   const bestByKey = new Map();
   for (const record of valid) {
     if (!bestByKey.has(record.key) || (record.drift?record.drift.score>bestByKey.get(record.key).drift.score||record.drift.score===bestByKey.get(record.key).drift.score&&record.time<bestByKey.get(record.key).time:bestByKey.get(record.key).time > record.time)) bestByKey.set(record.key, record);
@@ -188,21 +197,30 @@ export const ACTIVE_SLOT_KEY=SAVE_KEY+'-active-slot';
 export const slotKey=id=>{if(!Number.isInteger(id)||id<1||id>SLOT_COUNT)throw Error('Неизвестный слот');return id===1?SAVE_KEY:SAVE_KEY+'-slot-'+id;};
 export function activeSlot(storage){try{const id=Number(storage.getItem(ACTIVE_SLOT_KEY));return id>=1&&id<=SLOT_COUNT&&Number.isInteger(id)?id:1;}catch{return 1;}}
 export function readSlot(storage,id=activeSlot(storage)){
- const key=slotKey(id);let raw;
- try{raw=storage.getItem(key);return raw!==null&&raw!==undefined?{status:'ok',career:validateSave(JSON.parse(raw)),raw}:{status:'empty',career:newCareer(),raw:null};}
+ const key=slotKey(id),issues=[];let raw;
+ try{raw=storage.getItem(key);return raw!==null&&raw!==undefined?{status:'ok',career:validateSave(JSON.parse(raw),issues),raw,issues}:{status:'empty',career:newCareer(),raw:null};}
  catch(error){return {status:'error',career:newCareer(),raw,error:String(error.message||error)};}
 }
 export function loadCareer(storage){return readSlot(storage).career;}
-export function writeSlot(storage,id,career,{replace=false}={}){
+export function writeSlot(storage,id,career,{replace=false,expectedRaw,returnRaw=false}={}){
  const key=slotKey(id),next=JSON.stringify(validateSave(career));
- const previous=storage.getItem(key);
- if(previous!==null&&previous!==undefined){
-  try{validateSave(JSON.parse(previous));}catch{if(!replace)throw Error('Слот повреждён. Сначала восстанови копию или явно замени его.');}
-  // Preserve a previous readable autosave. Never back up corrupt data over a good copy.
-  let valid=false;try{validateSave(JSON.parse(previous));valid=true;}catch{}
-  if(valid&&previous!==next)storage.setItem(key+'-backup',previous);
+ const previous=storage.getItem(key)??null;
+ function checkSession(){
+  if(expectedRaw!==undefined&&(activeSlot(storage)!==id||previous!==expectedRaw||storage.getItem(key)!==expectedRaw)){
+   throw Object.assign(Error('Сохранение изменилось в другой вкладке. Скачай текущую карьеру и перезагрузи страницу.'),{code:'conflict'});
+  }
  }
- storage.setItem(key,next);return JSON.parse(next);
+ checkSession();
+ if(previous!==null&&previous!==next){
+  let valid=false;
+  try{validateSave(JSON.parse(previous));valid=true;}
+  catch{if(!replace)throw Error('Слот повреждён. Восстанови копию или явно замени его.');}
+  checkSession();
+  if(valid)storage.setItem(key+'-backup',previous);
+ }
+ checkSession();
+ if(previous!==next)storage.setItem(key,next);
+ return returnRaw?next:JSON.parse(next);
 }
 export function storeCareer(storage,career){try{writeSlot(storage,activeSlot(storage),career);return true;}catch{return false;}}
 export function slotList(storage){return Array.from({length:SLOT_COUNT},(_,i)=>{
@@ -211,13 +229,13 @@ export function slotList(storage){return Array.from({length:SLOT_COUNT},(_,i)=>{
  return {id,name:name.slice(0,40),customName,status:state.status,career:state.status==='ok'?state.career:null,backup};
 });}
 export function renameSlot(storage,id,name){const value=String(name).replace(/[\x00-\x1f]/g,'').trim().slice(0,40);if(!value)throw Error('Укажи название слота');storage.setItem(slotKey(id)+'-name',value);}
-export function activateSlot(storage,id){const state=readSlot(storage,id);if(state.status==='error')throw Error('Этот слот повреждён. Восстанови резервную копию или импортируй файл.');storage.setItem(ACTIVE_SLOT_KEY,String(id));return state.career;}
+export function activateSlot(storage,id,{snapshot=false}={}){const state=readSlot(storage,id);if(state.status==='error')throw Error('Этот слот повреждён. Восстанови резервную копию или импортируй файл.');storage.setItem(ACTIVE_SLOT_KEY,String(id));return snapshot?state:state.career;}
 export function restoreSlot(storage,id){const raw=storage.getItem(slotKey(id)+'-backup');if(!raw)throw Error('Резервной копии нет');const career=validateSave(JSON.parse(raw));storage.setItem(slotKey(id),JSON.stringify(career));return career;}
 export const SAVE_FILE_LIMIT=5*1024*1024;
 export function exportCareer(career){return JSON.stringify({format:'tokyo-streets-career',formatVersion:1,exportedAt:new Date().toISOString(),career:validateSave(career)},null,2);}
-export function importCareer(text){
+export function importCareer(text,issues=[]){
  if(typeof text!=='string'||new TextEncoder().encode(text).length>SAVE_FILE_LIMIT)throw Error('Файл должен быть JSON до 5 МБ');
  let raw;try{raw=JSON.parse(text);}catch{throw Error('Не удалось прочитать JSON сохранения');}
  if(raw?.format){if(raw.format!=='tokyo-streets-career'||raw.formatVersion!==1)throw Error('Неизвестный формат файла');raw=raw.career;}
- return validateSave(raw);
+ return validateSave(raw,issues);
 }

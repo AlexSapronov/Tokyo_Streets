@@ -20,3 +20,18 @@ test('lesson one gates actions and lines in simulation, and teaching advances wi
 test('exam checks actual time, focus, heat and full finish independently',()=>{
  const c=newCareer();c.school.step=3;const r=finish(c,3);assert.equal(lessonResult(r).passed,true);for(const patch of [{time:r.targets.bronze+1},{focus:29},{heat:146},{dnf:{damage:0}}])assert.equal(lessonResult({...r,player:{...r.player,...patch}}).passed,false);assert.equal(lessonResult({...r,history:r.history.slice(1)}).passed,false);
 });
+
+import {setLanguage} from '../src/i18n.js';
+test('lesson three uses repeat telemetry even after rewriting all copy in either locale',()=>{
+ const c=newCareer();c.school.step=2;
+ try{
+  for(const locale of ['ru','en']){
+   setLanguage(locale);
+   const race=finish(c,2);
+   for(const row of race.history)row.reasons=['New copy'];
+   assert.equal(lessonResult(race).passed,true);
+   for(const row of race.history){row.repeatCount=0;row.reasons=['Повтор приёма'];}
+   assert.equal(lessonResult(race).passed,false);
+  }
+ }finally{setLanguage('ru');}
+});

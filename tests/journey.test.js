@@ -71,3 +71,14 @@ test('route rivals stay fixed when the player upgrades through classes',async()=
  const stock=race(),upgraded=finishRace(configuration('supra','ren'),'dry','haruna',null,'harunadry');
  assert.ok(!stock.player.dnf&&!upgraded.player.dnf);assert.ok(upgraded.player.time<stock.player.time);
 });
+
+test('practice wins grant result, but preserve previously earned mastery',()=>{
+ const c=newCareer(),r={...race('haruna','rain'),rivalLevel:'easy'};
+ const result=settleJourney(c,r,{won:true});
+ assert.equal(result.career.journey.routes.haruna,2);
+ const promoted=settleJourney(result.career,{...r,rivalLevel:'equal'},{won:true});
+ assert.equal(promoted.career.journey.routes.haruna,3);
+ const again=settleJourney(validateSave(promoted.career),r,{won:true});
+ assert.equal(again.career.journey.routes.haruna,3);assert.equal(again.report.stamps.length,0);
+ assert.equal(routeLevel(getEvent('yokohama'),{rivalLevel:'easy',won:true,reaction:.2}),2);
+});

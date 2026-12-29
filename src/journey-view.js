@@ -3,7 +3,7 @@ import {MILESTONES,MAIN_MILESTONES,nextMilestone,routeTarget,STAMP_REWARDS,STAMP
 const money=n=>'¥'+n.toLocaleString('ru-RU');
 export function routeMasteryHTML(career,event){
  const level=career.journey?.routes[event.id]||0;
- return `<div class="route-mastery"><strong>Освоение ${level}/3 · ${STAMP_NAMES.map((_,i)=>i<level?'◆':'◇').join(' ')}</strong><p>${routeTarget(event,level)}${level<3?' · разовая награда '+money(STAMP_REWARDS[level]):''}</p></div>`;
+ return `<div class="route-mastery"><strong>Освоение ${level}/3 · ${STAMP_NAMES.map((_,i)=>i<level?'◆':'◇').join(' ')}</strong><p>${routeTarget(event,level)}${level<3?' · разовая награда '+money(STAMP_REWARDS[level]):''}</p>${level<2&&!event.grid&&['duel','drag'].includes(event.mode)?'<p>Мастер · '+routeTarget(event,2)+'</p>':''}</div>`;
 }
 export function journeyFocusHTML(career,locked=false){
  const m=nextMilestone(career),done=MAIN_MILESTONES.filter(m=>m.value(career)>=m.target).length;

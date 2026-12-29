@@ -13,7 +13,7 @@ import {raceOutcome} from './engine.js';
 
 export const MODEL_VERSION = 8;
 export function recordKey(config, eventId, weather) {
- if(getEvent(eventId).grid){config={...config,routeVersion:3};weather='dry';}
+ if(getEvent(eventId).grid){config={...config,routeVersion:3,rivalLevel:undefined};weather='dry';}
   // Condition is shown alongside the record rather than fragmenting each service
   // interval into a leaderboard with no opportunity to race one's own ghost.
   return [getEvent(eventId).mode==='drift'?'drift-4':getEvent(eventId).mode==='drag'?'drag-4':MODEL_VERSION, eventId, weather, config.car.id, config.pilot.id,
