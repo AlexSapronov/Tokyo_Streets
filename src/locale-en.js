@@ -1,5 +1,12 @@
 // English interface copy. Russian source strings are kept out of save data.
 export const EN_COPY = {
+ "Не удалось сохранить прогресс. Скачай текущую карьеру.": "Save failed. Download your current career.",
+ "Слот изменён. Открой сохранения заново.": "Slot changed. Reopen the saves menu.",
+ "Пропущено повреждённых повторов:": "Corrupt replays skipped:",
+ ". Сохрани исходный файл.": ". Keep the original file.",
+ "Существующий прогресс выбранного слота будет заменён.": "Existing progress in this slot will be replaced.",
+ "Скачать исходный слот": "Download original slot",
+ "Слот повреждён. Восстанови копию или явно замени его.": "Damaged slot. Restore its backup or explicitly replace it.",
  "Игрок": "Player",
  "Игрок / специализации": "Player / specializations",
  "Твой стиль вождения": "Your driving style",
