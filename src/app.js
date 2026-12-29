@@ -48,7 +48,7 @@ import {ALL_DRAG_CARDS as DRAG_CARDS} from './drag-data.js';
 import {selectCar,togglePart,serviceCar,serviceCost,tradeInQuote,tradeInCar,recoveryService,setCarSetup,repairComponent,recoveryNeeded} from './garage.js';
 import {disciplineOf,CARS, PARTS, TUNING_GROUPS, DISCIPLINES, EVENTS, CARDS, getEvent, sectorAt, eventLength} from './data.js';
 import {configuration, modernRoadRace,freeRivalOptions,performanceProfile,nominalConfiguration,availableCards, disabledReason, simulate, createRace, resolveSector, medalTargets, raceOutcome} from './engine.js';
-import {readSlot,storeCareer,newCareer,activeSlot,slotKey,slotList,renameSlot,activateSlot,writeSlot,restoreSlot,exportCareer,importCareer,SAVE_FILE_LIMIT} from './storage.js';
+import {readSlot,newCareer,activeSlot,slotKey,slotList,renameSlot,activateSlot,writeSlot,restoreSlot,exportCareer,importCareer,SAVE_FILE_LIMIT} from './storage.js';
 import {awardRace, bestFor, unlocked, unlockText, cumulativeTimes, raceRecord} from './progress.js';
 import {garageArtworkHTML,garageCarsByPrice} from './garage-art.js';
 import {Scene} from './scene.js';
@@ -104,12 +104,27 @@ function previewRace() {
 }
 function ghostFor(r) { return race === r && !r.finished ? race.ghost : bestFor(career,r.config,r.eventId,r.weather); }
 function updateWallet() { $('#wallet').textContent = money(career.money); }
-function save() {
-  try{
-    if(activeSlot(storage)!==sessionSlot||storage.getItem(slotKey(sessionSlot))!==expectedRaw){saveState='conflict';throw Error('Сохранение изменилось в другой вкладке. Скачай текущую карьеру и перезагрузи страницу.');}
-    if(!storeCareer(storage,career)){saveState='error';throw Error('Не удалось сохранить прогресс. Открой «Сохранения» и скачай текущую карьеру.');}
-    expectedRaw=storage.getItem(slotKey(sessionSlot));saveState='ok';updateSaveStatus();updateWallet();return true;
-  }catch(error){if(saveState!=='conflict')saveState='error';updateSaveStatus();toast(error.message);updateWallet();return false;}
+// Serialize automatic and explicit writes across tabs where Web Locks are available.
+let pendingWrites=0;
+function withSaveLock(action,onError){
+ const locks=globalThis.navigator?.locks;
+ if(!locks){try{return action();}catch(error){return onError(error);}}
+ pendingWrites++;
+ return locks.request('tokyo-streets-careers',action).catch(onError).finally(()=>pendingWrites--);
+}
+function saveNow(){
+ try{
+  expectedRaw=writeSlot(storage,sessionSlot,career,{expectedRaw,returnRaw:true});
+  saveState='ok';updateSaveStatus();updateWallet();return true;
+ }catch(error){
+  saveState=error.code==='conflict'?'conflict':'error';
+  updateSaveStatus();toast(saveState==='conflict'?error.message:'Не удалось сохранить прогресс. Скачай текущую карьеру.');updateWallet();return false;
+ }
+}
+function save(){
+ const id=sessionSlot;
+ updateWallet();
+ return withSaveLock(()=>id===sessionSlot&&saveNow(),error=>{saveState='error';updateSaveStatus();toast(error.message);});
 }
 function updateSaveStatus(){
  const button=$('#saves');if(button){button.textContent=saveState==='ok'?(recovered.has(sessionSlot)?'⚠ ':'')+'Сохранения · '+sessionSlot:'⚠ Не сохранено';button.classList.toggle('negative',saveState!=='ok');}
@@ -597,7 +612,7 @@ $('#help').onclick=help;
 $('#saves').onclick=openSaves;
 $('.logo').onclick=event=>{event.preventDefault();if(!busy){view='race';render();}};
 window.addEventListener('resize',()=>fitWorkspace(app));
-window.addEventListener('beforeunload',event=>{if(busy||race&&!race.finished||saveState!=='ok'){event.preventDefault();event.returnValue='';}});
+window.addEventListener('beforeunload',event=>{if(pendingWrites||busy||race&&!race.finished||saveState!=='ok'){event.preventDefault();event.returnValue='';}});
 document.addEventListener('keydown',event=>{
   if(event.code==='Space'&&busy&&!$('#modal').open&&!['INPUT','SELECT','BUTTON'].includes(document.activeElement.tagName)){
     event.preventDefault();$('#pause')?.click();
@@ -655,12 +670,18 @@ function openSaves(){
  const locked=busy||!!race&&!race.finished||!!replayRecord;
  openModal(savesHTML(slotList(storage),sessionSlot,locked),()=>{
   const fail=error=>{const node=$('#save-error');if(node)node.textContent=error.message;else toast(error.message);};
-  const guarded=action=>{try{if(busy||race&&!race.finished||replayRecord)throw Error('Сначала заверши текущую сессию');action();}catch(error){fail(error);}};
+  const guarded=action=>withSaveLock(()=>{if(busy||race&&!race.finished||replayRecord)throw Error('Сначала заверши текущую сессию');action();},fail);
   const select=id=>{career=activateSlot(storage,id);rememberRecovery(id,readSlot(storage,id));sessionSlot=id;expectedRaw=storage.getItem(slotKey(id));schoolIntent=null;saveState='ok';unreadableSlot=false;stopDebugRun();seasonIntent=!!career.raceIntent;if(seasonIntent)career=prepareStage(career);raceStart=null;trialBuild=null;motorSelection={};view='race';$('#modal').close();render();if(!career.helpSeen)welcome();};
-  const confirm=(id,title,description,action)=>openModal(`<h2>${title}</h2><p>${description} Слот ${id}. Другие слоты сохранятся.</p><div class="inline-actions"><button id="slot-confirm" class="primary">Подтвердить</button><button class="secondary" data-close>Отмена</button></div>`,()=>{$('#slot-confirm').onclick=()=>guarded(()=>{action();if(id===sessionSlot)select(id);else openSaves();});});
+  const confirm=(id,title,description,action)=>{
+   const previous=storage.getItem(slotKey(id));
+   openModal(`<h2>${title}</h2><p>${description} Слот ${id}. Другие слоты сохранятся.</p><div class="inline-actions"><button id="slot-confirm" class="primary">Подтвердить</button><button class="secondary" data-close>Отмена</button></div>`,()=>{$('#slot-confirm').onclick=()=>guarded(()=>{
+    if(storage.getItem(slotKey(id))!==previous)throw Error('Слот изменён. Открой сохранения заново.');
+    action();if(id===sessionSlot)select(id);else openSaves();
+   });});
+  };
   document.querySelectorAll('[data-slot-rename]').forEach(button=>button.onclick=()=>guarded(()=>{renameSlot(storage,Number(button.dataset.slotRename),$('[data-slot-name="'+button.dataset.slotRename+'"]').value);openSaves();}));
   document.querySelectorAll('[data-slot-load]').forEach(button=>button.onclick=()=>guarded(()=>{
-   const id=Number(button.dataset.slotLoad);openModal('<h2>Переключить карьеру?</h2><p>Откроется выбранный слот. Текущий прогресс остаётся в своём слоте. Если автосохранение недоступно, сначала скачай текущую карьеру.</p><button id="slot-confirm" class="primary">Загрузить слот '+id+'</button><button class="secondary" data-close>Отмена</button>',()=>{$('#slot-confirm').onclick=()=>guarded(()=>{if(saveState==='ok'&&!save())return;select(id);});});
+   const id=Number(button.dataset.slotLoad);openModal('<h2>Переключить карьеру?</h2><p>Откроется выбранный слот. Текущий прогресс остаётся в своём слоте. Если автосохранение недоступно, сначала скачай текущую карьеру.</p><button id="slot-confirm" class="primary">Загрузить слот '+id+'</button><button class="secondary" data-close>Отмена</button>',()=>{$('#slot-confirm').onclick=()=>guarded(()=>{if(saveState==='ok'&&!saveNow())return;select(id);});});
   }));
   document.querySelectorAll('[data-slot-new]').forEach(button=>button.onclick=()=>guarded(()=>{const id=Number(button.dataset.slotNew);confirm(id,'Новая карьера?','Прогресс выбранного слота будет заменён новой карьерой. Предыдущее исправное сохранение останется в резервной копии.',()=>writeSlot(storage,id,newCareer(),{replace:true}));}));
   document.querySelectorAll('[data-slot-copy]').forEach(button=>button.onclick=()=>guarded(()=>{const id=Number(button.dataset.slotCopy);confirm(id,'Скопировать текущую карьеру?','Выбранный слот будет заменён копией текущего прогресса.',()=>writeSlot(storage,id,career,{replace:true}));}));

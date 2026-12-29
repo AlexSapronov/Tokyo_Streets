@@ -201,16 +201,25 @@ export function readSlot(storage,id=activeSlot(storage)){
  catch(error){return {status:'error',career:newCareer(),raw,error:String(error.message||error)};}
 }
 export function loadCareer(storage){return readSlot(storage).career;}
-export function writeSlot(storage,id,career,{replace=false}={}){
+export function writeSlot(storage,id,career,{replace=false,expectedRaw,returnRaw=false}={}){
  const key=slotKey(id),next=JSON.stringify(validateSave(career));
- const previous=storage.getItem(key);
- if(previous!==null&&previous!==undefined){
-  try{validateSave(JSON.parse(previous));}catch{if(!replace)throw Error('Слот повреждён. Сначала восстанови копию или явно замени его.');}
-  // Preserve a previous readable autosave. Never back up corrupt data over a good copy.
-  let valid=false;try{validateSave(JSON.parse(previous));valid=true;}catch{}
-  if(valid&&previous!==next)storage.setItem(key+'-backup',previous);
+ const previous=storage.getItem(key)??null;
+ function checkSession(){
+  if(expectedRaw!==undefined&&(activeSlot(storage)!==id||previous!==expectedRaw||storage.getItem(key)!==expectedRaw)){
+   throw Object.assign(Error('Сохранение изменилось в другой вкладке. Скачай текущую карьеру и перезагрузи страницу.'),{code:'conflict'});
+  }
  }
- storage.setItem(key,next);return JSON.parse(next);
+ checkSession();
+ if(previous!==null&&previous!==next){
+  let valid=false;
+  try{validateSave(JSON.parse(previous));valid=true;}
+  catch{if(!replace)throw Error('Слот повреждён. Восстанови копию или явно замени его.');}
+  checkSession();
+  if(valid)storage.setItem(key+'-backup',previous);
+ }
+ checkSession();
+ if(previous!==next)storage.setItem(key,next);
+ return returnRaw?next:JSON.parse(next);
 }
 export function storeCareer(storage,career){try{writeSlot(storage,activeSlot(storage),career);return true;}catch{return false;}}
 export function slotList(storage){return Array.from({length:SLOT_COUNT},(_,i)=>{
