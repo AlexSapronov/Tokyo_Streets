@@ -92,3 +92,13 @@ test('grid keys survive legacy difficulty tags and keep the fastest ghost',()=>{
  assert.equal(c.bests.length,1);
  for(const rivalLevel of ['easy','equal','hard'])assert.equal(bestFor(c,{...config(),rivalLevel},id,'rain')?.time,fast.time);
 });
+
+test('a malformed rival never blocks the other records or legacy career',()=>{
+ const record=raceRecord(drive());
+ for(const value of [null,'x'.repeat(30),{length:30},Array(30).fill('x')]){
+  const bad=structuredClone(record);bad.grid.rivals[0].sectorTimes=value;
+  const issues=[];
+  const c=validateSave({...newCareer(),version:1,money:777,bests:[bad,record]},issues);
+  assert.equal(c.money,777);assert.deepEqual(c.bests.map(r=>r.key),[record.key]);assert.deepEqual(issues,[0]);
+ }
+});

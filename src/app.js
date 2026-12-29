@@ -60,6 +60,11 @@ try { storage = window.localStorage; }
 catch { storage = {getItem: () => null, setItem: () => {throw Error('Нет хранилища');}}; }
 const sound=new RaceAudio(storage);
 let sessionSlot=activeSlot(storage),initialSave=readSlot(storage,sessionSlot),expectedRaw=initialSave.raw;
+const recovered=new Map();
+function rememberRecovery(id,state){
+ if(state.issues?.length)recovered.set(id,state);
+}
+rememberRecovery(sessionSlot,initialSave);
 let career=initialSave.career,saveState=initialSave.status==='error'?'error':'ok',unreadableSlot=initialSave.status==='error';
 const debugEnabled=new URLSearchParams(window.location?.search||'').get('debug')==='1';
 let raceStart=null,schoolIntent=null;
@@ -107,7 +112,7 @@ function save() {
   }catch(error){if(saveState!=='conflict')saveState='error';updateSaveStatus();toast(error.message);updateWallet();return false;}
 }
 function updateSaveStatus(){
- const button=$('#saves');if(button){button.textContent=saveState==='ok'?'Сохранения · '+sessionSlot:'⚠ Не сохранено';button.classList.toggle('negative',saveState!=='ok');}
+ const button=$('#saves');if(button){button.textContent=saveState==='ok'?(recovered.has(sessionSlot)?'⚠ ':'')+'Сохранения · '+sessionSlot:'⚠ Не сохранено';button.classList.toggle('negative',saveState!=='ok');}
  let warning=$('#save-warning');if(saveState==='ok'){warning?.remove();return;}
  if(!warning){warning=document.createElement('div');warning.id='save-warning';warning.className='notice negative';warning.setAttribute('role','alert');app.prepend(warning);}
  warning.textContent=saveState==='conflict'?'Карьера изменена в другой вкладке. Автосохранение остановлено: скачай файл текущей карьеры через «Сохранения», затем перезагрузи страницу.':(unreadableSlot?'Слот не удалось загрузить: открыта временная новая карьера, исходные данные не перезаписаны. ':'Автосохранение недоступно. Прогресс не записан. ')+ ' Открой «Сохранения»: скачай текущую карьеру, восстанови резервную копию или выбери другой слот.';
@@ -651,7 +656,7 @@ function openSaves(){
  openModal(savesHTML(slotList(storage),sessionSlot,locked),()=>{
   const fail=error=>{const node=$('#save-error');if(node)node.textContent=error.message;else toast(error.message);};
   const guarded=action=>{try{if(busy||race&&!race.finished||replayRecord)throw Error('Сначала заверши текущую сессию');action();}catch(error){fail(error);}};
-  const select=id=>{career=activateSlot(storage,id);sessionSlot=id;expectedRaw=storage.getItem(slotKey(id));schoolIntent=null;saveState='ok';unreadableSlot=false;stopDebugRun();seasonIntent=!!career.raceIntent;if(seasonIntent)career=prepareStage(career);raceStart=null;trialBuild=null;motorSelection={};view='race';$('#modal').close();render();if(!career.helpSeen)welcome();};
+  const select=id=>{career=activateSlot(storage,id);rememberRecovery(id,readSlot(storage,id));sessionSlot=id;expectedRaw=storage.getItem(slotKey(id));schoolIntent=null;saveState='ok';unreadableSlot=false;stopDebugRun();seasonIntent=!!career.raceIntent;if(seasonIntent)career=prepareStage(career);raceStart=null;trialBuild=null;motorSelection={};view='race';$('#modal').close();render();if(!career.helpSeen)welcome();};
   const confirm=(id,title,description,action)=>openModal(`<h2>${title}</h2><p>${description} Слот ${id}. Другие слоты сохранятся.</p><div class="inline-actions"><button id="slot-confirm" class="primary">Подтвердить</button><button class="secondary" data-close>Отмена</button></div>`,()=>{$('#slot-confirm').onclick=()=>guarded(()=>{action();if(id===sessionSlot)select(id);else openSaves();});});
   document.querySelectorAll('[data-slot-rename]').forEach(button=>button.onclick=()=>guarded(()=>{renameSlot(storage,Number(button.dataset.slotRename),$('[data-slot-name="'+button.dataset.slotRename+'"]').value);openSaves();}));
   document.querySelectorAll('[data-slot-load]').forEach(button=>button.onclick=()=>guarded(()=>{
@@ -664,11 +669,17 @@ function openSaves(){
    try{
     if(busy||race&&!race.finished||replayRecord)throw Error('Сначала заверши текущую сессию');
     const file=input.files?.[0];if(!file)return;if(file.size>SAVE_FILE_LIMIT)throw Error('Файл должен быть JSON до 5 МБ');
-    const imported=importCareer(await file.text());guarded(()=>{const id=Number(input.dataset.slotImport);confirm(id,'Импортировать карьеру?',`${escapeHTML(CARS.find(c=>c.id===imported.car).name)} · ${imported.races} заездов. Существующий прогресс выбранного слота будет заменён.`,()=>writeSlot(storage,id,imported,{replace:true}));});
+    const issues=[],imported=importCareer(await file.text(),issues);guarded(()=>{const id=Number(input.dataset.slotImport);confirm(id,'Импортировать карьеру?',`${escapeHTML(CARS.find(c=>c.id===imported.car).name)} · ${imported.races} заездов. ${issues.length?'Пропущено повреждённых повторов: '+issues.length+'. Сохрани исходный файл.':''} Существующий прогресс выбранного слота будет заменён.`,()=>writeSlot(storage,id,imported,{replace:true}));});
    }catch(error){fail(error);}finally{input.value='';}
   });
-  $('#save-download').onclick=()=>{
-   try{const blob=new Blob([exportCareer(career)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='tokyo-streets-slot-'+sessionSlot+'-'+new Date().toISOString().slice(0,10)+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){fail(error);}
+  const original=recovered.get(sessionSlot);
+ if(original){
+  $('#save-download').insertAdjacentHTML('beforebegin','<p role="alert">Пропущено повреждённых повторов: '+original.issues.length+'.</p><button id="save-original" class="secondary">Скачать исходный слот</button>');
+  $('#save-original').onclick=()=>download(original.raw,'original');
+ }
+ $('#save-download').onclick=()=>download(exportCareer(career),'slot');
+ function download(text,label){
+   try{const blob=new Blob([text],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='tokyo-streets-'+label+'-'+sessionSlot+'-'+new Date().toISOString().slice(0,10)+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){fail(error);}
   };
  });
 }
