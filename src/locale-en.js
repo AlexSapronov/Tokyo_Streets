@@ -1,5 +1,7 @@
 // English interface copy. Russian source strings are kept out of save data.
 export const EN_COPY = {
+ "Победа в дождь без учебного соперника": "Win in the rain against a non-practice rival",
+ "Победа с реакцией не больше 0,25 с без учебного соперника": "Win against a non-practice rival with a reaction of 0.25 s or less",
  "Не удалось сохранить прогресс. Скачай текущую карьеру.": "Save failed. Download your current career.",
  "Слот изменён. Открой сохранения заново.": "Slot changed. Reopen the saves menu.",
  "Пропущено повреждённых повторов:": "Corrupt replays skipped:",

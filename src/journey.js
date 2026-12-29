@@ -8,12 +8,13 @@ const validFinish=r=>!r.dnf&&!r.falseStart;
 export function routeLevel(event,result){
  if(!validFinish(result))return 0;
  if(event.grid)return result.won?3:result.medal?2:1;
+ if(['duel','drag'].includes(event.mode)&&result.rivalLevel==='easy')return result.won?2:1;
  if(['duel','drag'].includes(event.mode))return result.won?((event.mode==='duel'?result.weather==='rain':Number.isFinite(result.reaction)&&result.reaction>=0&&result.reaction<=.25)?3:2):1;
  return result.medal==='gold'?3:result.medal?2:1;
 }
 export function routeTarget(event,level){
  if(event.grid)return ['Финиш без схода и фальстарта','Подиум','Победа','Все отметки получены'][level];
- return level===0?'Финиш без схода и фальстарта':level===1?(['duel','drag'].includes(event.mode)?'Победа':'Бронза или выше'):level===2?(event.mode==='duel'?'Победа в дождь':event.mode==='drag'?'Победа с реакцией не больше 0,25 с':'Золото'):'Все отметки получены';
+ return level===0?'Финиш без схода и фальстарта':level===1?(['duel','drag'].includes(event.mode)?'Победа':'Бронза или выше'):level===2?(event.mode==='duel'?'Победа в дождь без учебного соперника':event.mode==='drag'?'Победа с реакцией не больше 0,25 с без учебного соперника':'Золото'):'Все отметки получены';
 }
 const routes=c=>Object.keys(c.journey?.routes||{}).length;
 const results=c=>Object.values(c.journey?.routes||{}).filter(n=>n>=2).length;
@@ -54,7 +55,7 @@ export function settleJourney(career,race,outcome){
  next.journey??=normalizeJourney(null,career);
  const valid=!race.player.dnf&&!race.player.drag?.falseStart;
  const event=getEvent(race.eventId,race.routeVersion),before=next.journey.routes[event.id]||0;
- const level=valid?routeLevel(event,{...outcome,weather:race.weather,reaction:race.player.drag?.reaction}):0;
+ const level=valid?routeLevel(event,{...outcome,rivalLevel:race.rivalLevel,weather:race.weather,reaction:race.player.drag?.reaction}):0;
  for(let i=before;i<level;i++){report.stamps.push({level:i+1,name:STAMP_NAMES[i],reward:STAMP_REWARDS[i]});report.bonus+=STAMP_REWARDS[i];}
  if(valid)next.journey.routes[event.id]=Math.max(before,level);
  for(const m of MILESTONES)if((valid||m.main&&race.season)&&!next.journey.claimed.includes(m.id)&&m.value(next)>=m.target){
