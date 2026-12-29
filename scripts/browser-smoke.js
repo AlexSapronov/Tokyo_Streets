@@ -87,6 +87,23 @@ try{
  await second.selectOption('#weather','dry');await second.waitForSelector('#save-warning');
  assert.deepEqual(await saved(),finished);assert.deepEqual(await saved(slotKey(2)),imported);
  await second.close();
+ for(const [width,height] of [[390,844],[412,915],[1366,768]]){
+  await page.setViewportSize({width,height});
+  for(const lang of ['en','ru']){
+   await page.selectOption('#language-select',lang);
+   await page.selectOption('#event-select','haruna');
+   await page.evaluate(()=>window.scrollTo(0,0));
+   const box=await page.locator('#start').boundingBox();
+   console.log(lang,width,box);
+   assert.ok(box&&box.x>=0&&box.x+box.width<=width&&box.y>=0);
+   if(width<800){
+    assert.ok(box.y+box.height<=height);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+   }else assert.equal(await page.locator('.race-session #start').count(),1);
+   await page.focus('#start');
+   assert.equal(await page.evaluate(()=>document.activeElement.id),'start');
+  }
+ }
  assert.deepEqual(errors,[]);
  console.log('Browser OK: school, retry after injected faults, restart, finish, reload, replay, v1 import, slots and conflict');
 }finally{await browser?.close();server.close();}

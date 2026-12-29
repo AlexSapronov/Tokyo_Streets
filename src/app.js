@@ -141,6 +141,22 @@ function toast(message) {
   $('#toast').textContent=message;localize($('#toast'));$('#toast').classList.add('show');
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),3500);
 }
+function positionStart(){
+ const group=$('#start-actions');
+ if(!group)return;
+ const heading=app.querySelector('.page-heading');
+ if(window.matchMedia?.('(max-width: 800px)').matches){
+  if(!group.anchor){
+   group.anchor=document.createComment('desktop heading');
+   heading.before(group.anchor);
+   app.querySelector('.context-bar').before(heading,group);
+  }
+ }else if(group.anchor){
+  group.anchor.replaceWith(heading);
+  group.anchor=null;
+  app.querySelector('.race-session').append(group);
+ }
+}
 function render() {
   if(scene){lastCamera=scene.viewState;lastCameraEvent=scene.event.id;}
   scene?.destroy();scene=null;dashboardUpdate=null;
@@ -151,6 +167,7 @@ function render() {
   delete app.dataset.lesson;
   if(view==='player')renderPlayer();else if(view==='garage')renderGarage();else if(view==='tuning')renderTuning();else if(view==='seasons')renderSeasons();else if(view==='world')renderWorld();else renderRace();
   mountWorkbench(app,view,career,race);
+  positionStart();
   if(!replayRecord&&schoolIntent===null&&!race?.school)app.querySelector('.context-bar').insertAdjacentHTML('afterend',journeyFocusHTML(career,busy||!!race&&!race.finished));
   const cupState=career.championships.active;
   if(cupState&&!seasonIntent&&!replayRecord&&!(race&&!race.finished)&&!race?.season&&schoolIntent===null){
@@ -215,7 +232,7 @@ function renderRace() {
       <div class="gap ${isDrag&&r.player.drag.falseStart?'negative':duel&&gap<=0?'positive':duel?'negative':''}" id="live-clock">${isReplay?time(r.player.time):isDrift?score(r.player.drift.score):!duel?time(r.player.time):isDrag&&r.player.drag.falseStart?'RED LIGHT':r.opponent.dnf?'СОПЕРНИК СОШЁЛ':signed(gap)}
       <small>${isReplay?'ПОВТОР БЕЗ НАГРАД':isDrift?'БАЛЛЫ ЗА СЕССИЮ / МАКС. 800':!duel?'ТВОЁ ВРЕМЯ':r.opponent.dnf?'ПОБЕДА · СОПЕРНИК СОШЁЛ':gap===0?'НА ОДНОЙ ЛИНИИ':gap<0?'ТЫ ВПЕРЕДИ / СЕК':'ТЫ ПОЗАДИ / СЕК'}</small></div>
       ${r.challenge?.target!==null&&r.challenge?.target!==undefined?'<p class="notice">Цель соперника: <strong>'+r.challenge.target+' баллов</strong></p>':''}${isDrift?driftMedals(event)+(isReplay?'<p class="micro">ИТОГ ЗАПИСАННОГО ЗАЕЗДА</p>':'')+driftMetrics(isReplay&&replayRecord.drift?replayRecord.drift:r.player.drift):!duel?medalHTML(event.id,r.weather):isDrag?dragMetrics(isReplay&&replayRecord.drag?replayRecord.drag:r.player.drag):''}
-      ${isReplay?'<button id="stop-replay" class="secondary wide">Завершить просмотр</button>':!race?'<button id="start" class="primary wide" '+(startReason?'disabled':'')+'>'+(isSchool?'Начать учебный заезд ↗':seasonIntent?'На старт этапа ↗':'1. Начать заезд ↗')+'</button>'+(startReason?'<p class="negative">'+escapeHTML(startReason)+'</p>'+(unlocked(event,career)?'<button id="race-maintenance" class="secondary wide">Открыть сервис узлов</button>':'<button id="race-career" class="secondary wide">Выбрать доступный маршрут</button>'):''):r.finished?'<button id="show-report" class="primary wide">Посмотреть результат ↓</button>':'<button id="restart" class="secondary wide">Начать заново</button><button id="abandon" class="secondary wide">Покинуть заезд</button>'}</div>
+      ${isReplay?'<button id="stop-replay" class="secondary wide">Завершить просмотр</button>':!race?'<div id="start-actions"><button id="start" class="primary wide" '+(startReason?'disabled':'')+'>'+(isSchool?'Начать учебный заезд ↗':seasonIntent?'На старт этапа ↗':'1. Начать заезд ↗')+'</button>'+(startReason?'<p class="negative">'+escapeHTML(startReason)+'</p>'+(unlocked(event,career)?'<button id="race-maintenance" class="secondary wide">Открыть сервис узлов</button>':'<button id="race-career" class="secondary wide">Выбрать доступный маршрут</button>'):'')+'</div>':r.finished?'<button id="show-report" class="primary wide">Посмотреть результат ↓</button>':'<button id="restart" class="secondary wide">Начать заново</button><button id="abandon" class="secondary wide">Покинуть заезд</button>'}</div>
       ${!isReplay?`<div class="panel ghost-panel"><div class="eyebrow">ЛИЧНЫЙ РЕКОРД / ЭТА СБОРКА</div><div class="record-time">${ghost?ghost.drift?score(ghost.drift.score)+' Б':time(ghost.time):'Рекорда пока нет.'}</div>
       <p>${ghost?'Та же трасса, погода, машина, детали и уровень соперника. Состояние в рекорде: '+ghost.condition.toFixed(0)+'%.':'Заверши заезд — появятся рекорд, призрак и повтор.'}</p>
       ${ghost?`<label class="ghost-toggle"><input id="ghost-toggle" type="checkbox" ${career.ghostEnabled?'checked':''}> Показывать призрак</label>${!race||race.finished?'<button id="replay-best" class="secondary wide">▶ Повтор рекорда</button>':''}`:''}</div>`:''}
@@ -568,6 +585,7 @@ function renderWorld() {
   document.querySelectorAll('[data-event]').forEach(button=>button.onclick=()=>{
     const event=getEvent(button.dataset.event);if(!unlocked(event,career)||race&&!race.finished)return;
     career.eventId=event.id;race=null;seasonIntent=false;career.raceIntent=null;challengeIntent=null;view='race';save();render();
+    if(window.matchMedia?.('(max-width: 800px)').matches)$('#start-actions')?.scrollIntoView({block:'nearest'});
   });
   document.querySelectorAll('[data-replay]').forEach(button=>button.onclick=()=>playReplay(career.bests[Number(button.dataset.replay)]));
   $('#reset').textContent='Управление карьерами';$('#reset').onclick=openSaves;
@@ -628,7 +646,7 @@ document.querySelectorAll('[data-view]').forEach(button=>button.onclick=()=>{
 $('#help').onclick=help;
 $('#saves').onclick=openSaves;
 $('.logo').onclick=event=>{event.preventDefault();if(!busy){view='race';render();}};
-window.addEventListener('resize',()=>fitWorkspace(app));
+window.addEventListener('resize',()=>{positionStart();fitWorkspace(app);});
 window.addEventListener('beforeunload',event=>{if(pendingWrites||busy||race&&!race.finished||saveState!=='ok'){event.preventDefault();event.returnValue='';}});
 document.addEventListener('keydown',event=>{
   if(event.code==='Space'&&busy&&!$('#modal').open&&!['INPUT','SELECT','BUTTON'].includes(document.activeElement.tagName)){
