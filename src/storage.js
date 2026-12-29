@@ -121,6 +121,7 @@ export function validateSave(raw,issues=[]) {
   out.car=out.ownedCars.includes(raw.car)?raw.car:out.ownedCars[0];
   out.rivalLevel=['easy','equal','hard'].includes(raw.rivalLevel)?raw.rivalLevel:'equal';
   out.pilot = validPilot(raw.pilot) ? raw.pilot : 'ren';
+  if(validPilot(raw.legacyDriver?.pilot))out.legacyDriver={pilot:raw.legacyDriver.pilot,control:raw.legacyDriver.control==='manager'?'manager':'personal'};
   out.streetPeak=Number.isFinite(raw.streetPeak)?Math.max(0,Math.floor(raw.streetPeak)):(Number.isFinite(raw.street)?Math.max(0,Math.floor(raw.street)):0);
   const job=raw.lastWorkshop;
   if(job&&validCar(job.carId)&&WORKSHOP_PRESETS.some(p=>p.id===job.profile)&&finite(job.quality)&&job.quality>=.85&&job.quality<=1){
@@ -228,7 +229,7 @@ export function slotList(storage){return Array.from({length:SLOT_COUNT},(_,i)=>{
  return {id,name:name.slice(0,40),customName,status:state.status,career:state.status==='ok'?state.career:null,backup};
 });}
 export function renameSlot(storage,id,name){const value=String(name).replace(/[\x00-\x1f]/g,'').trim().slice(0,40);if(!value)throw Error('Укажи название слота');storage.setItem(slotKey(id)+'-name',value);}
-export function activateSlot(storage,id){const state=readSlot(storage,id);if(state.status==='error')throw Error('Этот слот повреждён. Восстанови резервную копию или импортируй файл.');storage.setItem(ACTIVE_SLOT_KEY,String(id));return state.career;}
+export function activateSlot(storage,id,{snapshot=false}={}){const state=readSlot(storage,id);if(state.status==='error')throw Error('Этот слот повреждён. Восстанови резервную копию или импортируй файл.');storage.setItem(ACTIVE_SLOT_KEY,String(id));return snapshot?state:state.career;}
 export function restoreSlot(storage,id){const raw=storage.getItem(slotKey(id)+'-backup');if(!raw)throw Error('Резервной копии нет');const career=validateSave(JSON.parse(raw));storage.setItem(slotKey(id),JSON.stringify(career));return career;}
 export const SAVE_FILE_LIMIT=5*1024*1024;
 export function exportCareer(career){return JSON.stringify({format:'tokyo-streets-career',formatVersion:1,exportedAt:new Date().toISOString(),career:validateSave(career)},null,2);}

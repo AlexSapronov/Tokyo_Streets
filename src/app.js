@@ -65,16 +65,21 @@ function rememberRecovery(id,state){
  if(state.issues?.length)recovered.set(id,state);
 }
 rememberRecovery(sessionSlot,initialSave);
-let career=initialSave.career,saveState=initialSave.status==='error'?'error':'ok',unreadableSlot=initialSave.status==='error';
+let career=prepareSession(initialSave.career),saveState=initialSave.status==='error'?'error':'ok',unreadableSlot=initialSave.status==='error';
 const debugEnabled=new URLSearchParams(window.location?.search||'').get('debug')==='1';
 let raceStart=null,schoolIntent=null;
 // A single playable driver for now; preserve legacy pilots and team contracts in the save for future updates.
-career.pilot='ren';career.control='personal';
-if (!unlocked(getEvent(career.eventId),career)) career.eventId = 'haruna';
+function prepareSession(source){
+ const next={...source,pilot:'ren',control:'personal'};
+ if(source.pilot!=='ren'||source.control!=='personal')next.legacyDriver={pilot:source.pilot,control:source.control};
+ if(next.raceIntent)return prepareStage(next);
+ if(!unlocked(getEvent(next.eventId),next))next.eventId='haruna';
+ return next;
+}
 let trialBuild=null;
 let challengeIntent=null,selectedLine='neutral';
 let motorSelection={},garagePreview=null,garageDrive='all',seasonIntent=!!career.raceIntent,seriesDraft=defaultSeries(),seriesEditingId=null;
-if(seasonIntent)career=prepareStage(career);
+
 let view = 'race', race = null, selected = 'balanced', filter = 'Все',onlyAvailable=true;
 let dashboardUpdate=null;
 let closeCamera=false,lastCamera=null,lastCameraEvent=null,focusRace=true;
@@ -671,7 +676,7 @@ function openSaves(){
  openModal(savesHTML(slotList(storage),sessionSlot,locked),()=>{
   const fail=error=>{const node=$('#save-error');if(node)node.textContent=error.message;else toast(error.message);};
   const guarded=action=>withSaveLock(()=>{if(busy||race&&!race.finished||replayRecord)throw Error('Сначала заверши текущую сессию');action();},fail);
-  const select=id=>{career=activateSlot(storage,id);rememberRecovery(id,readSlot(storage,id));sessionSlot=id;expectedRaw=storage.getItem(slotKey(id));schoolIntent=null;saveState='ok';unreadableSlot=false;stopDebugRun();seasonIntent=!!career.raceIntent;if(seasonIntent)career=prepareStage(career);raceStart=null;trialBuild=null;motorSelection={};view='race';$('#modal').close();render();if(!career.helpSeen)welcome();};
+  const select=id=>{const state=activateSlot(storage,id,{snapshot:true});career=prepareSession(state.career);rememberRecovery(id,state);sessionSlot=id;expectedRaw=state.raw;schoolIntent=null;saveState='ok';unreadableSlot=false;stopDebugRun();seasonIntent=!!career.raceIntent;raceStart=null;trialBuild=null;motorSelection={};view='race';$('#modal').close();render();if(!career.helpSeen)welcome();};
   const confirm=(id,title,description,action)=>{
    const previous=storage.getItem(slotKey(id));
    openModal(`<h2>${title}</h2><p>${description} Слот ${id}. Другие слоты сохранятся.</p><div class="inline-actions"><button id="slot-confirm" class="primary">Подтвердить</button><button class="secondary" data-close>Отмена</button></div>`,()=>{$('#slot-confirm').onclick=()=>guarded(()=>{
